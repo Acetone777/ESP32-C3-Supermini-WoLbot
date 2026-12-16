@@ -1,0 +1,11 @@
+# Build artifacts
+.pio/
+build/
+dist/
+__pycache__/
+*.pyc
+*.spec
+
+# Temp
+*.log
+tmp_serial_capture.py
