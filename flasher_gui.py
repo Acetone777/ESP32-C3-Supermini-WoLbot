@@ -12,6 +12,7 @@ except Exception as e:
     print("tkinter not available:", e)
     raise
 
+import serial
 import serial.tools.list_ports
 import esptool
 
@@ -97,6 +98,8 @@ class App:
             esp = esptool.connect_first_available(ports, None, 3, 115200, "esp32c3")
         except Exception as e:
             self.log("Ошибка поиска: " + str(e))
+            if "busy" in str(e).lower() or "permission" in str(e).lower() or "access" in str(e).lower():
+                self.log("Порт занят. Зажмите BOOT на плате, нажмите RESET, отпустите BOOT, затем нажмите «Найти плату».")
         if esp is None:
             self.board_port = None
             self.set_status("Плата не найдена.")
@@ -108,8 +111,15 @@ class App:
             if hasattr(port, "port"):
                 port = port.port
             self.board_port = port
+            for obj in (esp, port):
+                try:
+                    if hasattr(obj, "close"):
+                        obj.close()
+                except Exception:
+                    pass
             try:
-                esp._port.close()
+                s = serial.Serial(port)
+                s.close()
             except Exception:
                 pass
             self.set_status("Найдена плата: " + str(self.board_port))
@@ -142,7 +152,16 @@ class App:
         threading.Thread(target=self._flash_worker, args=(self.board_port, bootloader, partitions, firmware), daemon=True).start()
 
     def _flash_worker(self, port, bootloader, partitions, firmware):
-        args = [
+        import time, serial
+        # Попытка освободить порт перед прошивкой
+        for _ in range(3):
+            try:
+                s = serial.Serial(port)
+                s.close()
+                break
+            except Exception:
+                time.sleep(0.5)
+        base_args = [
             "--chip", "esp32c3",
             "--port", port,
             "--baud", "460800",
@@ -151,32 +170,48 @@ class App:
             "0x8000", partitions,
             "0x10000", firmware,
         ]
+        args = list(base_args)
         import io
         old_stdout = sys.stdout
         old_stderr = sys.stderr
-        buf = io.StringIO()
-        sys.stdout = buf
-        sys.stderr = buf
         rc = 0
-        try:
-            esptool.main(args)
-        except SystemExit as e:
-            rc = e.code if e.code is not None else 0
-        except Exception as e:
-            rc = 1
-            self.log("Ошибка: " + str(e))
-        finally:
-            sys.stdout = old_stdout
-            sys.stderr = old_stderr
-        for line in buf.getvalue().splitlines():
-            self.log(line)
+        buf = io.StringIO()
+        for attempt in range(3):
+            buf = io.StringIO()
+            sys.stdout = buf
+            sys.stderr = buf
+            rc = 0
+            try:
+                esptool.main(args)
+            except SystemExit as e:
+                rc = e.code if e.code is not None else 0
+            except Exception as e:
+                rc = 1
+                self.log("Ошибка: " + str(e))
+            finally:
+                sys.stdout = old_stdout
+                sys.stderr = old_stderr
+            out = buf.getvalue()
+            for line in out.splitlines():
+                self.log(line)
+            if "stub data is missing" in out.lower() or "stub json" in out.lower():
+                if "--no-stub" not in args:
+                    self.log("Stub-файлы не найдены, повтор с --no-stub...")
+                    args = ["--no-stub"] + base_args
+                    continue
+            if "PermissionError" in out or "port is busy" in out.lower() or "could not open" in out.lower():
+                if attempt < 2:
+                    self.log("Порт занят, повтор через 2 сек...")
+                    time.sleep(2)
+                    continue
+            break
         if rc not in (0, None):
             self.set_status("Ошибка прошивки.")
             self.log("Прошивка не удалась, код " + str(rc))
+            self.log("Закройте другие программы, использующие COM-порт (монитор порта, Arduino IDE), и переподключите плату.")
         else:
             self.log("Сброс платы...")
             try:
-                import serial, time
                 time.sleep(0.5)
                 s = serial.Serial(port, 115200, timeout=1)
                 s.dtr = False
