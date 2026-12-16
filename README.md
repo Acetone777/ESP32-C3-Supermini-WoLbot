@@ -1,5 +1,7 @@
 # ESP32-C3 Super Mini — Telegram WoL Bot
 
+English version: [README.en.md](README.en.md)
+
 Удалённое управление питанием ПК через Telegram: Wake-on-LAN, выключение и перезагрузка. Плата ESP32-C3 Super Mini подключается к Wi-Fi и общается с Windows-агентом по UDP.
 
 ## Возможности
