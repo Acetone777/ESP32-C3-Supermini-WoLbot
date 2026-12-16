@@ -49,11 +49,19 @@ class App:
         self.text.configure(state="disabled")
 
         self.board_port = None
+        self._status_pending = None
+        self._button_pending = {}
         self.root.after(100, self._poll_log)
         self.root.after(200, self.find_board)
 
     def log(self, msg):
         LOGQ.put(msg)
+
+    def set_status(self, text):
+        self._status_pending = text
+
+    def set_button(self, btn, state):
+        self._button_pending[btn] = state
 
     def _poll_log(self):
         try:
@@ -65,17 +73,25 @@ class App:
                 self.text.configure(state="disabled")
         except queue.Empty:
             pass
+        if self._status_pending is not None:
+            self.status.configure(text=self._status_pending)
+            self._status_pending = None
+        for btn, state in list(self._button_pending.items()):
+            btn.configure(state=state)
+        self._button_pending.clear()
         self.root.after(100, self._poll_log)
 
     def find_board(self):
-        self.btn_find.configure(state="disabled")
-        self.btn_flash.configure(state="disabled")
-        self.status.configure(text="Поиск платы...")
+        self.set_button(self.btn_find, "disabled")
+        self.set_button(self.btn_flash, "disabled")
+        self.set_status("Поиск платы...")
         self.log("Поиск ESP32-C3...")
         threading.Thread(target=self._find_worker, daemon=True).start()
 
     def _find_worker(self):
-        ports = [p.device for p in serial.tools.list_ports.comports()]
+        ports = [p.device for p in serial.tools.list_ports.comports() if p.vid == 0x303A]
+        if not ports:
+            ports = [p.device for p in serial.tools.list_ports.comports()]
         esp = None
         try:
             esp = esptool.connect_first_available(ports, None, 3, 115200, "esp32c3")
@@ -83,35 +99,45 @@ class App:
             self.log("Ошибка поиска: " + str(e))
         if esp is None:
             self.board_port = None
-            self.status.configure(text="Плата не найдена.")
+            self.set_status("Плата не найдена.")
             self.log("Плата не найдена. Подключите ESP32-C3 и нажмите «Найти плату».")
         else:
-            self.board_port = getattr(esp, "serial_port", None) or getattr(esp, "_port", None)
-            if hasattr(self.board_port, "port"):
-                self.board_port = self.board_port.port
+            port = getattr(esp, "serial_port", None)
+            if port is None:
+                port = getattr(esp, "_port", None)
+            if hasattr(port, "port"):
+                port = port.port
+            self.board_port = port
             try:
                 esp._port.close()
             except Exception:
                 pass
-            self.status.configure(text="Найдена плата: " + str(self.board_port))
+            self.set_status("Найдена плата: " + str(self.board_port))
             self.log("Найдена плата на " + str(self.board_port))
-            self.btn_flash.configure(state="normal")
-        self.btn_find.configure(state="normal")
+            self.set_button(self.btn_flash, "normal")
+        self.set_button(self.btn_find, "normal")
 
     def flash(self):
         if not self.board_port:
             messagebox.showwarning("Нет платы", "Сначала найдите плату.")
             return
         bd = base_dir()
-        bootloader = os.path.join(bd, "bootloader.bin")
-        partitions = os.path.join(bd, "partitions.bin")
-        firmware = os.path.join(bd, "firmware.bin")
+        candidates = [bd, os.path.join(bd, ".pio", "build", "esp32c3-generic")]
+        def find(name):
+            for c in candidates:
+                p = os.path.join(c, name)
+                if os.path.exists(p):
+                    return p
+            return os.path.join(bd, name)
+        bootloader = find("bootloader.bin")
+        partitions = find("partitions.bin")
+        firmware = find("firmware.bin")
         for f in (bootloader, partitions, firmware):
             if not os.path.exists(f):
                 messagebox.showerror("Файл не найден", f)
                 return
-        self.btn_flash.configure(state="disabled")
-        self.status.configure(text="Прошивка...")
+        self.set_button(self.btn_flash, "disabled")
+        self.set_status("Прошивка...")
         self.log("Начало прошивки на " + str(self.board_port))
         threading.Thread(target=self._flash_worker, args=(self.board_port, bootloader, partitions, firmware), daemon=True).start()
 
@@ -125,7 +151,6 @@ class App:
             "0x8000", partitions,
             "0x10000", firmware,
         ]
-        # capture esptool output
         import io
         old_stdout = sys.stdout
         old_stderr = sys.stderr
@@ -146,12 +171,12 @@ class App:
         for line in buf.getvalue().splitlines():
             self.log(line)
         if rc not in (0, None):
-            self.status.configure(text="Ошибка прошивки.")
+            self.set_status("Ошибка прошивки.")
             self.log("Прошивка не удалась, код " + str(rc))
         else:
-            self.status.configure(text="Прошивка завершена.")
+            self.set_status("Прошивка завершена.")
             self.log("Прошивка завершена успешно.")
-        self.btn_flash.configure(state="normal")
+        self.set_button(self.btn_flash, "normal")
 
     def install_agent(self):
         bd = base_dir()
