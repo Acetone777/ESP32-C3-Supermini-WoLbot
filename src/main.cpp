@@ -174,7 +174,9 @@ static bool connectWiFi() {
 
 static void startPortal() {
   WiFi.disconnect(true);
+  delay(200);
   WiFi.mode(WIFI_AP);
+  delay(200);
   WiFi.softAP(AP_SSID, AP_PASSWORD);
   WiFi.setTxPower(ESP32_WIFI_TX_POWER);
   gPortalMode = true;
@@ -687,7 +689,7 @@ static void pollTelegram() {
 
 void setup() {
   Serial.begin(115200);
-  delay(500);
+  delay(1000);
   Serial.println("\nESP32-C3 Wake-on-LAN Telegram bot");
   ledsInit();
   tgClient.setInsecure();

@@ -146,7 +146,7 @@ class App:
             "--chip", "esp32c3",
             "--port", port,
             "--baud", "460800",
-            "write_flash", "-z",
+            "write_flash", "-z", "--erase-all",
             "0x0", bootloader,
             "0x8000", partitions,
             "0x10000", firmware,
@@ -174,6 +174,20 @@ class App:
             self.set_status("Ошибка прошивки.")
             self.log("Прошивка не удалась, код " + str(rc))
         else:
+            self.log("Сброс платы...")
+            try:
+                import serial, time
+                time.sleep(0.5)
+                s = serial.Serial(port, 115200, timeout=1)
+                s.dtr = False
+                s.rts = True
+                time.sleep(0.15)
+                s.rts = False
+                time.sleep(0.1)
+                s.close()
+                self.log("Плата сброшена.")
+            except Exception as e:
+                self.log("Сброс не выполнен: " + str(e))
             self.set_status("Прошивка завершена.")
             self.log("Прошивка завершена успешно.")
         self.set_button(self.btn_flash, "normal")
